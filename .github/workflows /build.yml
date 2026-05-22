@@ -1,0 +1,30 @@
+name: Gradle Build
+on:
+  push:
+  pull_request:
+jobs:
+  build:
+    runs-on: self-hosted
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Set up JDK 25
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: gradle
+      - name: Make Gradle wrapper executable
+        run: chmod +x gradlew
+      - name: Build with Gradle
+        run: ./gradlew build --no-daemon
+      - name: Upload to storage server
+        run: |
+          for file in build/libs/*.jar; do
+            curl -X POST \
+              -H "Authorization: Bearer lDj9QSTg9la52cI4ZbFF0ME90yetGpRDfd5XKab5HJ4iyc9Slt" \
+              -H "X-Filename: $(basename $file)" \
+              --data-binary @"$file" \
+              https://artifact-storage.nightrider-eda.workers.dev/upload
+          done
+        if: always()
