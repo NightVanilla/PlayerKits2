@@ -1,6 +1,7 @@
 package pk.ajneb97.model.inventory;
 
 import org.bukkit.entity.Player;
+import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.ItemStack;
 
 import java.util.List;
@@ -17,6 +18,12 @@ public class InventoryPlayer {
     // preview was opened. Non-null only while editing the preview slots; used
     // to detect changes so the layout is only persisted when it actually changed.
     private List<Integer> previewBaselineSlots;
+
+    // The exact Inventory instance shown as the editable kit preview. Used to
+    // detect, by reference, when that preview (and not a previous menu that is
+    // being closed during navigation) is the inventory actually being closed,
+    // so the arrangement is saved at the right moment.
+    private Inventory previewInventory;
 
     public InventoryPlayer(Player player, String inventoryName) {
         this.player = player;
@@ -61,6 +68,14 @@ public class InventoryPlayer {
 
     public void setPreviewBaselineSlots(List<Integer> previewBaselineSlots) {
         this.previewBaselineSlots = previewBaselineSlots;
+    }
+
+    public Inventory getPreviewInventory() {
+        return previewInventory;
+    }
+
+    public void setPreviewInventory(Inventory previewInventory) {
+        this.previewInventory = previewInventory;
     }
 
     public void restoreSavedInventoryContents() {
