@@ -6,8 +6,10 @@ import org.bukkit.event.Listener;
 import org.bukkit.event.inventory.ClickType;
 import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.event.inventory.InventoryCloseEvent;
+import org.bukkit.event.inventory.InventoryDragEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
+import org.bukkit.inventory.Inventory;
 import pk.ajneb97.PlayerKits2;
 import pk.ajneb97.managers.InventoryManager;
 import pk.ajneb97.managers.MessagesManager;
@@ -42,7 +44,17 @@ public class PlayerListener implements Listener {
     @EventHandler
     public void closeInventory(InventoryCloseEvent event){
         Player player = (Player) event.getPlayer();
-        plugin.getInventoryManager().removeInventoryPlayer(player);
+        InventoryManager invManager = plugin.getInventoryManager();
+        InventoryPlayer inventoryPlayer = invManager.getInventoryPlayer(player);
+        if(inventoryPlayer != null && inventoryPlayer.getPreviewBaselineSlots() != null){
+            // Editable kit preview: save the arrangement when closing (whether the
+            // player went back to the main GUI or closed the window entirely).
+            Inventory closed = InventoryUtils.getTopInventory(event);
+            invManager.saveEditablePreviewSlots(inventoryPlayer, closed);
+            inventoryPlayer.setPreviewBaselineSlots(null);
+            invManager.cleanupEditablePreview(player);
+        }
+        invManager.removeInventoryPlayer(player);
     }
 
     @EventHandler
@@ -51,6 +63,12 @@ public class PlayerListener implements Listener {
         InventoryManager invManager = plugin.getInventoryManager();
         InventoryPlayer inventoryPlayer = invManager.getInventoryPlayer(player);
         if(inventoryPlayer != null) {
+            // Editable kit preview allows rearranging kit items in place.
+            if(invManager.isPreviewInventory(inventoryPlayer)){
+                invManager.handlePreviewEditClick(inventoryPlayer, event);
+                return;
+            }
+
             event.setCancelled(true);
             if(event.getCurrentItem() == null || event.getSlotType() == null){
                 return;
@@ -60,6 +78,16 @@ public class PlayerListener implements Listener {
                 ClickType clickType = event.getClick();
                 invManager.clickInventory(inventoryPlayer,event.getCurrentItem(),clickType);
             }
+        }
+    }
+
+    @EventHandler
+    public void dragInventory(InventoryDragEvent event){
+        Player player = (Player) event.getWhoClicked();
+        InventoryManager invManager = plugin.getInventoryManager();
+        InventoryPlayer inventoryPlayer = invManager.getInventoryPlayer(player);
+        if(inventoryPlayer != null && invManager.isPreviewInventory(inventoryPlayer)){
+            invManager.handlePreviewEditDrag(event);
         }
     }
 }

@@ -1,9 +1,12 @@
 package pk.ajneb97.managers;
 
 import org.bukkit.Bukkit;
+import org.bukkit.Material;
 import org.bukkit.configuration.file.FileConfiguration;
 import org.bukkit.entity.Player;
 import org.bukkit.event.inventory.ClickType;
+import org.bukkit.event.inventory.InventoryClickEvent;
+import org.bukkit.event.inventory.InventoryDragEvent;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.ItemMeta;
@@ -22,11 +25,17 @@ import pk.ajneb97.model.item.KitItem;
 import pk.ajneb97.utils.*;
 
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 public class InventoryManager {
+
+    // The kit preview doubles as a slot editor: the player rearranges the kit
+    // items inside the slots that map to their own inventory (0-35) and the
+    // layout is saved automatically when the preview is closed.
+    public static final String TAG_SLOT_EDIT_IDX = "playerkits_slot_edit_idx";
+    public static final String TAG_SLOT_EDIT_KIT = "playerkits_slot_edit_kit";
+    private static final int PREVIEW_MAX_EDIT_SLOT = 35; // player inventory slots 0-35
 
     private PlayerKits2 plugin;
     private ArrayList<KitInventory> inventories;
@@ -160,57 +169,240 @@ public class InventoryManager {
             return;
         }
 
-        // Create a list with all items including actions display items
-        ArrayList<KitItem> allItems = new ArrayList<>();
-        allItems.addAll(kit.getItems());
-        for(KitAction kitAction : kit.getClaimActions()){
-            KitItem kitItem = kitAction.getDisplayItem();
-            if(kitItem != null){
-                allItems.add(kitItem);
+        Player player = inventoryPlayer.getPlayer();
+        ArrayList<KitItem> items = kit.getItems();
+
+        // The player's saved arrangement (kit item index -> inventory slot), if
+        // it is still valid for the current kit definition.
+        List<Integer> customSlots = plugin.getPlayerDataManager().getKitCustomSlots(player, kit.getName());
+        if(customSlots != null && customSlots.size() != items.size()){
+            customSlots = null; // stale data, the kit changed
+        }
+
+        int maxSlot = Math.min(PREVIEW_MAX_EDIT_SLOT, kitInventory.getSlots() - 1);
+        boolean[] used = new boolean[maxSlot + 1];
+        int[] slotFor = new int[items.size()];
+        ItemStack[] toPlace = new ItemStack[items.size()];
+
+        for(int i=0;i<items.size();i++){
+            ItemStack item = kitItemManager.createItemFromKitItem(items.get(i), player, kit);
+            item = ItemUtils.setTagStringItem(plugin, item, TAG_SLOT_EDIT_IDX, String.valueOf(i));
+            item = ItemUtils.setTagStringItem(plugin, item, TAG_SLOT_EDIT_KIT, kit.getName());
+            toPlace[i] = item;
+            slotFor[i] = -1;
+        }
+
+        // Pass 1: honour the player's saved slots.
+        if(customSlots != null){
+            for(int i=0;i<items.size();i++){
+                int saved = customSlots.get(i);
+                if(saved >= 0 && saved <= maxSlot && !used[saved] && inv.getItem(saved) == null){
+                    slotFor[i] = saved;
+                    used[saved] = true;
+                }
             }
         }
 
-        int slot = 0;
-        for(KitItem kitItem : allItems){
-            ItemStack item = kitItemManager.createItemFromKitItem(kitItem,inventoryPlayer.getPlayer(),kit);
-            if(kitItem.getPreviewSlot() != -1){
-                inv.setItem(kitItem.getPreviewSlot(),item);
-            }else{
-                inv.setItem(slot,item);
+        // Pass 2: fall back to the configured preview slot, then the first free slot.
+        for(int i=0;i<items.size();i++){
+            if(slotFor[i] != -1){
+                continue;
             }
-            slot++;
-
-            if(slot >= kitInventory.getSlots()){
-                break;
+            int previewSlot = items.get(i).getPreviewSlot();
+            if(previewSlot >= 0 && previewSlot <= maxSlot && !used[previewSlot] && inv.getItem(previewSlot) == null){
+                slotFor[i] = previewSlot;
+                used[previewSlot] = true;
+                continue;
+            }
+            for(int s=0;s<=maxSlot;s++){
+                if(!used[s] && inv.getItem(s) == null){
+                    slotFor[i] = s;
+                    used[s] = true;
+                    break;
+                }
             }
         }
 
-        // "Edit Slots" button in slot 53 (bottom-right of preview)
-        ItemStack editSlotsItem = new org.bukkit.inventory.ItemStack(org.bukkit.Material.COMPASS);
-        ItemMeta editSlotsMeta = editSlotsItem.getItemMeta();
-        editSlotsMeta.setDisplayName(MessagesManager.getLegacyColoredMessage("&6&lEdit Slots"));
-        editSlotsMeta.setLore(Arrays.asList(
-                MessagesManager.getLegacyColoredMessage("&7Drag items to choose which inventory"),
-                MessagesManager.getLegacyColoredMessage("&7slots this kit fills when claimed.")));
-        editSlotsItem.setItemMeta(editSlotsMeta);
-        editSlotsItem = ItemUtils.setTagStringItem(plugin, editSlotsItem, "playerkits_slot_edit", kit.getName());
-        inv.setItem(53, editSlotsItem);
+        // Place the items and remember this layout so we only persist real changes.
+        List<Integer> baseline = new ArrayList<>();
+        for(int i=0;i<items.size();i++){
+            if(slotFor[i] != -1){
+                inv.setItem(slotFor[i], toPlace[i]);
+            }
+            baseline.add(slotFor[i]);
+        }
+        inventoryPlayer.setPreviewBaselineSlots(baseline);
+
+        // Locked hint so players know the preview can be rearranged (only added
+        // when the slot is free, to respect custom preview layouts).
+        int infoSlot = 53;
+        if(kitInventory.getSlots() > infoSlot && inv.getItem(infoSlot) == null){
+            ItemStack info = new ItemStack(Material.COMPASS);
+            ItemMeta meta = info.getItemMeta();
+            if(meta != null){
+                meta.setDisplayName(MessagesManager.getLegacyColoredMessage("&6&lArrange Your Kit"));
+                List<String> lore = new ArrayList<>();
+                lore.add(MessagesManager.getLegacyColoredMessage("&7Drag the items to choose which slots"));
+                lore.add(MessagesManager.getLegacyColoredMessage("&7this kit fills when you claim it."));
+                lore.add(MessagesManager.getLegacyColoredMessage("&7Your layout saves automatically when"));
+                lore.add(MessagesManager.getLegacyColoredMessage("&7you go back or close this menu."));
+                meta.setLore(lore);
+                info.setItemMeta(meta);
+            }
+            inv.setItem(infoSlot, info);
+        }
+    }
+
+    public boolean isPreviewInventory(InventoryPlayer inventoryPlayer){
+        return inventoryPlayer != null && "preview_inventory".equals(inventoryPlayer.getInventoryName());
+    }
+
+    /**
+     * Handles a click inside an editable kit preview. Kit items may be freely
+     * rearranged within the slots that map to the player's inventory (0-35);
+     * everything else is locked and button items (such as "Go Back") still run.
+     */
+    public void handlePreviewEditClick(InventoryPlayer inventoryPlayer, InventoryClickEvent event){
+        Player player = inventoryPlayer.getPlayer();
+        Inventory top = InventoryUtils.getTopInventory(player);
+        Inventory clicked = event.getClickedInventory();
+
+        if(clicked == null){
+            event.setCancelled(true);
+            return;
+        }
+
+        // Block every interaction with the player's own inventory so kit item
+        // copies can neither be pulled out of nor pushed into the editor.
+        if(!clicked.equals(top)){
+            event.setCancelled(true);
+            return;
+        }
+
+        int slot = event.getSlot();
+        ItemStack current = event.getCurrentItem();
+        boolean isKitItem = ItemUtils.getTagStringItem(plugin, current, TAG_SLOT_EDIT_IDX) != null;
+
+        // Control region or a locked (non-kit) item: cancel the movement but
+        // still process button actions like the navigation item.
+        if(slot < 0 || slot > PREVIEW_MAX_EDIT_SLOT || (current != null && !isKitItem)){
+            event.setCancelled(true);
+            if(current != null){
+                clickInventory(inventoryPlayer, current, event.getClick());
+            }
+            return;
+        }
+
+        // Editable slot (kit item or empty). Reject click types that would move
+        // an item out of the editor; allow plain pick up / place / swap.
+        ClickType click = event.getClick();
+        if(click.isShiftClick() || click == ClickType.NUMBER_KEY || click == ClickType.DROP
+                || click == ClickType.CONTROL_DROP || click == ClickType.SWAP_OFFHAND
+                || click == ClickType.DOUBLE_CLICK){
+            event.setCancelled(true);
+        }
+    }
+
+    public void handlePreviewEditDrag(InventoryDragEvent event){
+        Inventory top = InventoryUtils.getTopInventory(event);
+        int topSize = top.getSize();
+        for(int rawSlot : event.getRawSlots()){
+            // Outside the editable region (control rows or the player inventory).
+            if(rawSlot >= topSize || rawSlot > PREVIEW_MAX_EDIT_SLOT){
+                event.setCancelled(true);
+                return;
+            }
+            // Dragging onto a locked/decoration item.
+            ItemStack existing = top.getItem(rawSlot);
+            if(existing != null && ItemUtils.getTagStringItem(plugin, existing, TAG_SLOT_EDIT_IDX) == null){
+                event.setCancelled(true);
+                return;
+            }
+        }
+    }
+
+    private List<Integer> computePreviewArrangement(Inventory inv, int itemCount){
+        List<Integer> arrangement = new ArrayList<>();
+        for(int i=0;i<itemCount;i++){
+            arrangement.add(-1);
+        }
+        ItemStack[] contents = inv.getContents();
+        for(int slot=0; slot<=PREVIEW_MAX_EDIT_SLOT && slot<contents.length; slot++){
+            ItemStack item = contents[slot];
+            if(item == null || item.getType().equals(Material.AIR)){
+                continue;
+            }
+            String idxStr = ItemUtils.getTagStringItem(plugin, item, TAG_SLOT_EDIT_IDX);
+            if(idxStr == null){
+                continue;
+            }
+            try{
+                int idx = Integer.parseInt(idxStr);
+                if(idx >= 0 && idx < itemCount){
+                    arrangement.set(idx, slot);
+                }
+            }catch(NumberFormatException ignored){}
+        }
+        return arrangement;
+    }
+
+    /**
+     * Persists the current slot layout of an editable preview (memory + database
+     * / flat file). Only writes when the layout actually changed since opening.
+     */
+    public void saveEditablePreviewSlots(InventoryPlayer inventoryPlayer, Inventory inv){
+        Player player = inventoryPlayer.getPlayer();
+        String kitName = inventoryPlayer.getKitName();
+        if(kitName == null || inv == null){
+            return;
+        }
+        Kit kit = plugin.getKitsManager().getKitByName(kitName);
+        if(kit == null){
+            return;
+        }
+
+        List<Integer> current = computePreviewArrangement(inv, kit.getItems().size());
+        List<Integer> baseline = inventoryPlayer.getPreviewBaselineSlots();
+        if(baseline != null && baseline.equals(current)){
+            return; // nothing changed, avoid a needless write
+        }
+
+        plugin.getPlayerDataManager().setKitCustomSlots(player, kitName, current);
+
+        String msg = plugin.getConfigsManager().getMessagesConfigManager().getConfig().getString("kitSlotsaved");
+        if(msg != null && !msg.isEmpty()){
+            player.sendMessage(MessagesManager.getLegacyColoredMessage(PlayerKits2.prefix + msg.replace("%kit%", kitName)));
+        }
+    }
+
+    /**
+     * Removes any kit item copies that could otherwise be duplicated out of the
+     * editor (left on the cursor or moved into the player's inventory on close).
+     */
+    public void cleanupEditablePreview(Player player){
+        ItemStack cursor = player.getItemOnCursor();
+        if(cursor != null && ItemUtils.getTagStringItem(plugin, cursor, TAG_SLOT_EDIT_IDX) != null){
+            player.setItemOnCursor(null);
+        }
+        FoliaScheduler.runForEntityLater(plugin, player, () -> {
+            ItemStack again = player.getItemOnCursor();
+            if(again != null && ItemUtils.getTagStringItem(plugin, again, TAG_SLOT_EDIT_IDX) != null){
+                player.setItemOnCursor(null);
+            }
+            ItemStack[] contents = player.getInventory().getContents();
+            for(int i=0;i<contents.length;i++){
+                ItemStack item = contents[i];
+                if(item != null && ItemUtils.getTagStringItem(plugin, item, TAG_SLOT_EDIT_IDX) != null){
+                    player.getInventory().setItem(i, null);
+                }
+            }
+        }, 1L);
     }
 
     public void clickInventory(InventoryPlayer inventoryPlayer, ItemStack item, ClickType clickType){
         String kitName = ItemUtils.getTagStringItem(plugin,item,"playerkits_kit");
         if(kitName != null){
             clickOnKitItem(inventoryPlayer,kitName,clickType);
-            return;
-        }
-
-        String slotEdit = ItemUtils.getTagStringItem(plugin,item,"playerkits_slot_edit");
-        if(slotEdit != null){
-            Player player = inventoryPlayer.getPlayer();
-            plugin.getInventoryManager().removeInventoryPlayer(player);
-            InventoryPlayer slotInventoryPlayer = new InventoryPlayer(player, "slot_edit");
-            slotInventoryPlayer.setKitName(slotEdit);
-            plugin.getKitSlotEditManager().openInventory(slotInventoryPlayer);
             return;
         }
 

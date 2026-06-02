@@ -13,6 +13,7 @@ import pk.ajneb97.utils.OtherUtils;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -134,6 +135,23 @@ public class PlayerDataManager {
         }else{
             return playerData.getKitHasBought(kitName);
         }
+    }
+
+    public void setKitCustomSlots(Player player,String kitName,List<Integer> customSlots){
+        PlayerData playerData = getPlayer(player,true);
+        playerData.setKitCustomSlots(kitName,customSlots);
+        playerData.setModified(true);
+        if(plugin.getMySQLConnection() != null){
+            plugin.getMySQLConnection().updateKitSlots(playerData,playerData.getKit(kitName));
+        }
+    }
+
+    public List<Integer> getKitCustomSlots(Player player,String kitName){
+        PlayerData playerData = getPlayerByUUID(player.getUniqueId());
+        if(playerData == null){
+            return null;
+        }
+        return playerData.getKitCustomSlots(kitName);
     }
 
     public PlayerKitsMessageResult resetKitForPlayer(String playerName, String kitName){
