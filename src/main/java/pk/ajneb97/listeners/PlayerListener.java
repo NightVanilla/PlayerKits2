@@ -46,13 +46,18 @@ public class PlayerListener implements Listener {
         Player player = (Player) event.getPlayer();
         InventoryManager invManager = plugin.getInventoryManager();
         InventoryPlayer inventoryPlayer = invManager.getInventoryPlayer(player);
-        if(inventoryPlayer != null && inventoryPlayer.getPreviewBaselineSlots() != null){
-            // Editable kit preview: save the arrangement when closing (whether the
-            // player went back to the main GUI or closed the window entirely).
+        if(inventoryPlayer != null){
             Inventory closed = InventoryUtils.getTopInventory(event);
-            invManager.saveEditablePreviewSlots(inventoryPlayer, closed);
-            inventoryPlayer.setPreviewBaselineSlots(null);
-            invManager.cleanupEditablePreview(player);
+            // Editable kit preview: save the arrangement when closing (whether the
+            // player went back to the main GUI or closed the window entirely). We
+            // compare by reference so the previous menu being closed while opening
+            // the preview is never mistaken for the preview itself.
+            if(closed != null && closed.equals(inventoryPlayer.getPreviewInventory())){
+                invManager.saveEditablePreviewSlots(inventoryPlayer, closed);
+                inventoryPlayer.setPreviewBaselineSlots(null);
+                inventoryPlayer.setPreviewInventory(null);
+                invManager.cleanupEditablePreview(player);
+            }
         }
         invManager.removeInventoryPlayer(player);
     }

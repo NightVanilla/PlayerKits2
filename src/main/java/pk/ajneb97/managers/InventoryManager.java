@@ -37,6 +37,19 @@ public class InventoryManager {
     public static final String TAG_SLOT_EDIT_KIT = "playerkits_slot_edit_kit";
     private static final int PREVIEW_MAX_EDIT_SLOT = 35; // player inventory slots 0-35
 
+    // Fixed slots used to display the auto-equipped armor and off-hand items in
+    // the editable preview, mirroring a real inventory. These pieces are locked:
+    // they are always equipped on claim, so the player never arranges them.
+    private static final int PREVIEW_INFO_SLOT = 53;
+    private static final int PREVIEW_HELMET_SLOT = 38;
+    private static final int PREVIEW_CHESTPLATE_SLOT = 39;
+    private static final int PREVIEW_LEGGINGS_SLOT = 40;
+    private static final int PREVIEW_BOOTS_SLOT = 41;
+    private static final int PREVIEW_OFFHAND_SLOT = 43;
+
+    // Equipment pieces shown in their own locked slots in the editable preview.
+    private enum PreviewEquipment { HELMET, CHESTPLATE, LEGGINGS, BOOTS, OFFHAND }
+
     private PlayerKits2 plugin;
     private ArrayList<KitInventory> inventories;
     private final List<InventoryPlayer> players;
@@ -137,6 +150,10 @@ public class InventoryManager {
         //Special items for some inventories
         if(inventoryPlayer.getInventoryName().equals("preview_inventory")){
             setKitPreviewItems(inv,inventoryPlayer,kitInventory);
+            // Remember the exact preview instance so the close listener only saves
+            // the arrangement when this preview (and not the previous menu being
+            // closed during navigation) is the one actually being closed.
+            inventoryPlayer.setPreviewInventory(inv);
         }
 
 
@@ -172,6 +189,26 @@ public class InventoryManager {
         Player player = inventoryPlayer.getPlayer();
         ArrayList<KitItem> items = kit.getItems();
 
+        // Only show the dedicated armor/off-hand area when the preview is large
+        // enough to hold it below the arrangeable inventory (the shipped default
+        // is 54 slots). On smaller inventories equipment is arranged like a
+        // normal item so it is never hidden.
+        boolean equipmentArea = kitInventory.getSlots() >= 54;
+
+        // Classify each kit item as auto-equipped equipment (armor or off-hand)
+        // or a regular inventory item, mirroring how the kit is actually claimed.
+        PreviewEquipment[] equipFor = new PreviewEquipment[items.size()];
+        boolean hasEquipment = false;
+        if(equipmentArea){
+            classifyPreviewEquipment(kit, items, equipFor);
+            for(PreviewEquipment e : equipFor){
+                if(e != null){
+                    hasEquipment = true;
+                    break;
+                }
+            }
+        }
+
         // The player's saved arrangement (kit item index -> inventory slot), if
         // it is still valid for the current kit definition.
         List<Integer> customSlots = plugin.getPlayerDataManager().getKitCustomSlots(player, kit.getName());
@@ -186,15 +223,22 @@ public class InventoryManager {
 
         for(int i=0;i<items.size();i++){
             ItemStack item = kitItemManager.createItemFromKitItem(items.get(i), player, kit);
-            item = ItemUtils.setTagStringItem(plugin, item, TAG_SLOT_EDIT_IDX, String.valueOf(i));
-            item = ItemUtils.setTagStringItem(plugin, item, TAG_SLOT_EDIT_KIT, kit.getName());
+            // Regular items are tagged so they can be freely rearranged; equipment
+            // is left untagged so it stays locked in its dedicated slot.
+            if(equipFor[i] == null){
+                item = ItemUtils.setTagStringItem(plugin, item, TAG_SLOT_EDIT_IDX, String.valueOf(i));
+                item = ItemUtils.setTagStringItem(plugin, item, TAG_SLOT_EDIT_KIT, kit.getName());
+            }
             toPlace[i] = item;
             slotFor[i] = -1;
         }
 
-        // Pass 1: honour the player's saved slots.
+        // Pass 1: honour the player's saved slots (regular items only).
         if(customSlots != null){
             for(int i=0;i<items.size();i++){
+                if(equipFor[i] != null){
+                    continue;
+                }
                 int saved = customSlots.get(i);
                 if(saved >= 0 && saved <= maxSlot && !used[saved] && inv.getItem(saved) == null){
                     slotFor[i] = saved;
@@ -205,7 +249,7 @@ public class InventoryManager {
 
         // Pass 2: fall back to the configured preview slot, then the first free slot.
         for(int i=0;i<items.size();i++){
-            if(slotFor[i] != -1){
+            if(equipFor[i] != null || slotFor[i] != -1){
                 continue;
             }
             int previewSlot = items.get(i).getPreviewSlot();
@@ -223,20 +267,43 @@ public class InventoryManager {
             }
         }
 
-        // Place the items and remember this layout so we only persist real changes.
+        // Place the regular items and remember this layout so we only persist real
+        // changes. Equipment keeps a -1 baseline because it is never arranged.
         List<Integer> baseline = new ArrayList<>();
         for(int i=0;i<items.size();i++){
-            if(slotFor[i] != -1){
-                inv.setItem(slotFor[i], toPlace[i]);
+            if(equipFor[i] == null){
+                if(slotFor[i] != -1){
+                    inv.setItem(slotFor[i], toPlace[i]);
+                }
+                baseline.add(slotFor[i]);
+            }else{
+                baseline.add(-1);
             }
-            baseline.add(slotFor[i]);
         }
         inventoryPlayer.setPreviewBaselineSlots(baseline);
 
+        // Dedicated, locked armor/off-hand display, framed so it reads as a
+        // separate "this is what gets equipped" area.
+        if(hasEquipment){
+            for(int i=0;i<items.size();i++){
+                if(equipFor[i] == null){
+                    continue;
+                }
+                int slot = previewEquipmentSlot(equipFor[i]);
+                if(slot >= 0 && slot < kitInventory.getSlots() && inv.getItem(slot) == null){
+                    inv.setItem(slot, toPlace[i]);
+                }
+            }
+            for(int slot=36; slot<=44 && slot<kitInventory.getSlots(); slot++){
+                if(inv.getItem(slot) == null){
+                    setPreviewSeparator(inv, slot);
+                }
+            }
+        }
+
         // Locked hint so players know the preview can be rearranged (only added
         // when the slot is free, to respect custom preview layouts).
-        int infoSlot = 53;
-        if(kitInventory.getSlots() > infoSlot && inv.getItem(infoSlot) == null){
+        if(kitInventory.getSlots() > PREVIEW_INFO_SLOT && inv.getItem(PREVIEW_INFO_SLOT) == null){
             ItemStack info = new ItemStack(Material.COMPASS);
             ItemMeta meta = info.getItemMeta();
             if(meta != null){
@@ -244,12 +311,72 @@ public class InventoryManager {
                 List<String> lore = new ArrayList<>();
                 lore.add(MessagesManager.getLegacyColoredMessage("&7Drag the items to choose which slots"));
                 lore.add(MessagesManager.getLegacyColoredMessage("&7this kit fills when you claim it."));
+                if(hasEquipment){
+                    lore.add(MessagesManager.getLegacyColoredMessage("&7Armor and the off-hand item are"));
+                    lore.add(MessagesManager.getLegacyColoredMessage("&7equipped automatically on claim."));
+                }
                 lore.add(MessagesManager.getLegacyColoredMessage("&7Your layout saves automatically when"));
                 lore.add(MessagesManager.getLegacyColoredMessage("&7you go back or close this menu."));
                 meta.setLore(lore);
                 info.setItemMeta(meta);
             }
-            inv.setItem(infoSlot, info);
+            inv.setItem(PREVIEW_INFO_SLOT, info);
+        }
+    }
+
+    /**
+     * Marks which kit items are auto-equipped (armor or off-hand) so the editable
+     * preview can show them in their own locked slots instead of the arrangeable
+     * area. Mirrors the classification used when the kit is claimed: armor only
+     * counts when the kit has auto-armor enabled, and only the first item of each
+     * equipment type is taken.
+     */
+    private void classifyPreviewEquipment(Kit kit, ArrayList<KitItem> items, PreviewEquipment[] equipFor){
+        boolean autoArmor = kit.isAutoArmor();
+        boolean helmet=false, chestplate=false, leggings=false, boots=false, offhand=false;
+        for(int i=0;i<items.size();i++){
+            KitItem item = items.get(i);
+
+            if(autoArmor){
+                String id = item.getId();
+                if(item.getOriginalItem() != null){
+                    id = item.getOriginalItem().getType().name();
+                }
+                if(id != null){
+                    if(!helmet && (id.contains("_HELMET") || id.contains("PLAYER_HEAD") || id.contains("SKULL_ITEM"))){
+                        equipFor[i] = PreviewEquipment.HELMET; helmet = true; continue;
+                    }else if(!chestplate && (id.contains("_CHESTPLATE") || id.contains("ELYTRA"))){
+                        equipFor[i] = PreviewEquipment.CHESTPLATE; chestplate = true; continue;
+                    }else if(!leggings && id.contains("_LEGGINGS")){
+                        equipFor[i] = PreviewEquipment.LEGGINGS; leggings = true; continue;
+                    }else if(!boots && id.contains("_BOOTS")){
+                        equipFor[i] = PreviewEquipment.BOOTS; boots = true; continue;
+                    }
+                }
+            }
+
+            if(item.isOffhand() && !offhand){
+                equipFor[i] = PreviewEquipment.OFFHAND; offhand = true;
+            }
+        }
+    }
+
+    private int previewEquipmentSlot(PreviewEquipment type){
+        switch(type){
+            case HELMET: return PREVIEW_HELMET_SLOT;
+            case CHESTPLATE: return PREVIEW_CHESTPLATE_SLOT;
+            case LEGGINGS: return PREVIEW_LEGGINGS_SLOT;
+            case BOOTS: return PREVIEW_BOOTS_SLOT;
+            case OFFHAND: return PREVIEW_OFFHAND_SLOT;
+            default: return -1;
+        }
+    }
+
+    private void setPreviewSeparator(Inventory inv, int slot){
+        if(OtherUtils.isLegacy()){
+            new InventoryItem(inv, slot, Material.valueOf("STAINED_GLASS_PANE")).dataValue((short) 15).name(" ").ready();
+        }else{
+            new InventoryItem(inv, slot, Material.BLACK_STAINED_GLASS_PANE).name(" ").ready();
         }
     }
 
