@@ -8,7 +8,6 @@ import org.bukkit.command.TabCompleter;
 import org.bukkit.configuration.file.FileConfiguration;
 import org.bukkit.entity.Player;
 import pk.ajneb97.configs.MainConfigManager;
-import pk.ajneb97.managers.KitSlotEditManager;
 import pk.ajneb97.managers.MessagesManager;
 import pk.ajneb97.managers.PlayerDataManager;
 import pk.ajneb97.model.Kit;
@@ -127,10 +126,11 @@ public class MainCommand implements CommandExecutor, TabCompleter {
             return;
         }
 
-        KitSlotEditManager slotEditManager = plugin.getKitSlotEditManager();
-        InventoryPlayer inventoryPlayer = new InventoryPlayer(player, "slot_edit");
+        // Open the kit preview as an editable slot arranger; closing it saves.
+        InventoryPlayer inventoryPlayer = new InventoryPlayer(player, "preview_inventory");
         inventoryPlayer.setKitName(kitName);
-        slotEditManager.openInventory(inventoryPlayer);
+        inventoryPlayer.setPreviousInventoryName("main_inventory");
+        plugin.getInventoryManager().openInventory(inventoryPlayer);
     }
 
     public void help(CommandSender sender,MessagesManager msgManager,FileConfiguration messagesConfig){
@@ -425,15 +425,15 @@ public class MainCommand implements CommandExecutor, TabCompleter {
         }
 
         if(!PlayerUtils.isPlayerKitsAdmin(player)){
-            // Non-admins can only edit slots
+            // Non-admins can only edit slots, via the editable kit preview.
             if(kit.isPermissionRequired() && !kit.playerHasPermission(player)){
                 msgManager.sendMessage(player,messagesConfig.getString("kitNoPermissions"),true);
                 return;
             }
-            KitSlotEditManager slotEditManager = plugin.getKitSlotEditManager();
-            InventoryPlayer inventoryPlayer = new InventoryPlayer(player, "slot_edit");
+            InventoryPlayer inventoryPlayer = new InventoryPlayer(player, "preview_inventory");
             inventoryPlayer.setKitName(kitName);
-            slotEditManager.openInventory(inventoryPlayer);
+            inventoryPlayer.setPreviousInventoryName("main_inventory");
+            plugin.getInventoryManager().openInventory(inventoryPlayer);
             return;
         }
 

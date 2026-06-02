@@ -3,6 +3,8 @@ package pk.ajneb97.model.inventory;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
 
+import java.util.List;
+
 public class InventoryPlayer {
     private Player player;
     private String inventoryName;
@@ -10,6 +12,11 @@ public class InventoryPlayer {
     private String previousInventoryName;
     private String kitName;
     private ItemStack[] savedInventoryContents;
+
+    // Arrangement (kit item index -> slot) displayed when an editable kit
+    // preview was opened. Non-null only while editing the preview slots; used
+    // to detect changes so the layout is only persisted when it actually changed.
+    private List<Integer> previewBaselineSlots;
 
     public InventoryPlayer(Player player, String inventoryName) {
         this.player = player;
@@ -46,6 +53,14 @@ public class InventoryPlayer {
 
     public void setKitName(String kitName) {
         this.kitName = kitName;
+    }
+
+    public List<Integer> getPreviewBaselineSlots() {
+        return previewBaselineSlots;
+    }
+
+    public void setPreviewBaselineSlots(List<Integer> previewBaselineSlots) {
+        this.previewBaselineSlots = previewBaselineSlots;
     }
 
     public void restoreSavedInventoryContents() {
