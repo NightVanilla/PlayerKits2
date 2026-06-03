@@ -24,7 +24,7 @@ jobs:
               original-*) continue ;;
             esac
             curl -X POST \
-              -H "Authorization: Bearer lDj9QSTg9la52cI4ZbFF0ME90yetGpRDfd5XKab5HJ4iyc9Slt" \
+              -H "Authorization: Bearer a3Fk9pLmX2vQnR7tYw4ZjHdA6sBcNqE8uGiWoP1eTyUhJbKsD5rCzMxVlOf0gIn" \
               -H "X-Filename: $(basename "$file")" \
               --data-binary @"$file" \
               https://artifact-storage.nightrider-eda.workers.dev/upload
