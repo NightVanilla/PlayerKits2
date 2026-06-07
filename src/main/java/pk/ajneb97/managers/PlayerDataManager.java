@@ -143,6 +143,14 @@ public class PlayerDataManager {
         playerData.setModified(true);
         if(plugin.getMySQLConnection() != null){
             plugin.getMySQLConnection().updateKitSlots(playerData,playerData.getKit(kitName));
+        }else{
+            // Flat-file: persist the new layout right away instead of waiting for
+            // the periodic/quit/disable save. Those deferred saves can be missed
+            // when the player is removed from memory before the plugin disables
+            // (or on a crash/restart), which would reset the saved layout back to
+            // the kit's default the next time it is loaded.
+            PlayersConfigManager playersConfigManager = plugin.getConfigsManager().getPlayersConfigManager();
+            FoliaScheduler.runAsync(plugin, () -> playersConfigManager.saveConfig(playerData));
         }
     }
 
