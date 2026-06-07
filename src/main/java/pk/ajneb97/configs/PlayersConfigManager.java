@@ -75,7 +75,9 @@ public class PlayersConfigManager extends DataFolderConfigManager{
         });
     }
 
-    public void saveConfig(PlayerData playerData){
+    // synchronized so the immediate per-change save (PlayerDataManager) and the
+    // periodic/quit/disable saves never write the same player file concurrently.
+    public synchronized void saveConfig(PlayerData playerData){
         String playerName = playerData.getName();
         CommonConfig playerConfig = getConfigFile(playerData.getUuid()+".yml",true);
         FileConfiguration config = playerConfig.getConfig();
@@ -100,7 +102,7 @@ public class PlayersConfigManager extends DataFolderConfigManager{
     }
 
     @Override
-    public void saveConfigs(){
+    public synchronized void saveConfigs(){
         Map<UUID, PlayerData> players = plugin.getPlayerDataManager().getPlayers();
         boolean isMySQL = plugin.getConfigsManager().getMainConfigManager().isMySQL();
         if(!isMySQL){
